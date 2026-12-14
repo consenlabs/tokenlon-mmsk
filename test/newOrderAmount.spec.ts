@@ -4,6 +4,7 @@ import { newOrder } from '../src/handler/newOrder'
 import { Protocol } from '../src/types'
 import { WalletType } from '../src/signer/types'
 import { init } from './utils'
+import { updaterStack } from '../src/worker'
 
 // Offline: an EOA signer and a stubbed quoter, so nothing here touches a chain.
 describe('NewOrder amounts', function () {
@@ -11,11 +12,13 @@ describe('NewOrder amounts', function () {
   const signer = Wallet.createRandom()
   let quotedAmounts: string[]
   let quotedTypes: string[]
+  let duringQuote: (() => void) | undefined
 
   beforeEach(() => {
     init(chainId, signer)
     quotedAmounts = []
     quotedTypes = []
+    duringQuote = undefined
   })
 
   const quote = async (
@@ -32,6 +35,7 @@ describe('NewOrder amounts', function () {
         getPrice: (query) => {
           quotedAmounts.push(String(query.amount))
           quotedTypes.push(typeof query.amount)
+          if (duringQuote) duringQuote()
           return Promise.resolve({
             result: true,
             exchangeable: true,
@@ -236,5 +240,49 @@ describe('NewOrder amounts', function () {
     await quote('SELL', 0.1)
     expect(quotedAmounts).deep.eq(['0.5', '0.5015', '0.1'])
     expect(quotedTypes).deep.eq(['string', 'string', 'string'])
+  })
+
+  const ETH_FEE = (feeFactor: number) => [{ symbol: 'ETH', feeFactor }]
+  const BY_ADDRESS = {
+    base: undefined,
+    quote: undefined,
+    baseAddress: '0x0000000000000000000000000000000000000000',
+    quoteAddress: '0xdac17f958d2ee523a2206206994597c13d831ec7',
+  }
+
+  it('prices a BUY with the token fee factor current at the time of the request', async () => {
+    for (const [name, form] of Object.entries({ symbol: {}, address: BY_ADDRESS })) {
+      updaterStack.tokenConfigsFromImtokenUpdater.cacheResult = ETH_FEE(30)
+      quotedAmounts = []
+      const first = await quote('BUY', '0.5', 1000, form)
+      // The updater replaces the array on refresh; the next request must see the new fee.
+      updaterStack.tokenConfigsFromImtokenUpdater.cacheResult = ETH_FEE(10)
+      const second = await quote('BUY', '0.5', 1000, form)
+      // 0.5 / 0.997 = 0.50150... and 0.5 / 0.999 = 0.50050..., floored to precision 4.
+      expect(quotedAmounts, name).deep.eq(['0.5015', '0.5005'])
+      expect(first.order.feeFactor, name).eq(30)
+      expect(second.order.feeFactor, name).eq(10)
+      expect(second.order.makerAssetAmount, name).eq(utils.parseEther('0.5005').toString())
+      expect(second.order.takerAssetAmount, name).eq(utils.parseUnits('500.5', 6).toString())
+    }
+  })
+
+  it('signs a BUY with the fee factor it was quoted with when the config refreshes mid-request', async () => {
+    updaterStack.tokenConfigsFromImtokenUpdater.cacheResult = ETH_FEE(30)
+    duringQuote = () => {
+      updaterStack.tokenConfigsFromImtokenUpdater.cacheResult = ETH_FEE(10)
+    }
+    const body = await quote('BUY', '0.5', 1000, BY_ADDRESS)
+    expect(quotedAmounts).deep.eq(['0.5015'])
+    expect(body.order.feeFactor).eq(30)
+    expect(body.order.makerAssetAmount).eq(utils.parseEther('0.5015').toString())
+    expect(body.order.takerAssetAmount).eq(utils.parseUnits('501.5', 6).toString())
+  })
+
+  it('honours a numeric zero feefactor the same as "0"', async () => {
+    const body = await quote('BUY', '0.5', 1000, { feefactor: 0 })
+    expect(quotedAmounts).deep.eq(['0.5'])
+    expect(body.order.feeFactor).eq(0)
+    expect(body.order.takerAssetAmount).eq(utils.parseUnits('500', 6).toString())
   })
 })

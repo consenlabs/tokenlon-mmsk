@@ -1,13 +1,13 @@
-import { memoize } from 'lodash'
 import { Quoter } from '../request/marketMaker'
 import { updaterStack } from '../worker'
-import { Protocol, QueryInterface, Token } from '../types'
+import { Protocol, QueryInterface, SupportedToken, Token } from '../types'
 import { validateNewOrderRequest, validateRequest } from '../validations'
 import { ValidationError } from './errors'
 import {
   addQuoteIdPrefix,
   constructQuoteResponse,
   preprocessQuote,
+  readQuoteConfig,
   resolveFeeFactor,
 } from '../quoting'
 import { assetDataUtils } from '0x-v2-order-utils'
@@ -21,7 +21,6 @@ import {
   BigNumber,
   fromUnitToDecimalBN,
   toBN,
-  getSupportedTokens,
   getTokenByAddress,
   getWethAddrIfIsEth,
   getTimestamp,
@@ -202,19 +201,18 @@ function getOrderAndFeeFactor(
  * what the order is built from; for BUY, preprocessQuote has already applied the fee. The amount
  * is passed on in plain decimal notation.
  */
-function alignAmountToPrecision(query: QueryInterface): void {
-  const baseToken = getTokenByAddress(getSupportedTokens(), query.baseAddress)
+function alignAmountToPrecision(query: QueryInterface, tokens: SupportedToken[]): void {
+  const baseToken = getTokenByAddress(tokens, query.baseAddress)
   if (!baseToken) {
     throw new ValidationError(`Don't support base token ${query.baseAddress}`)
   }
   query.amount = toBN(toBN(query.amount).toFixed(baseToken.precision)).toFixed()
 }
 
-const _getBaseTokenByAddress = (baseTokenAddr, tokenList) => {
+// Not memoized: the token list, and with it the min and max amounts, is replaced on every refresh.
+const getBaseTokenByAddress = (baseTokenAddr, tokenList) => {
   return tokenList.find((token) => token.contractAddress.toLowerCase() === baseTokenAddr)
 }
-
-const getBaseTokenByAddress = memoize(_getBaseTokenByAddress)
 
 export const newOrder = async (ctx): Promise<Response> => {
   const { quoter, signer, chainID, walletType, signingUrl, permitType } = ctx
@@ -227,10 +225,14 @@ export const newOrder = async (ctx): Promise<Response> => {
     // Check the amount as received, before preprocessQuote parses it.
     let errMsg = validateNewOrderRequest(req.amount, req.uniqId, req.userAddr)
     if (errMsg) throw new ValidationError(errMsg)
-    const query = preprocessQuote(req)
+    // One read of the configuration serves the whole request.
+    const snapshot = readQuoteConfig()
+    const { config, tokenConfigs, tokens: tokensWithoutMinMaxAmount } = snapshot
+    const tokensWithMinMaxAmount: Token[] = updaterStack.tokenListFromImtokenUpdater.cacheResult
+    const query = preprocessQuote(req, snapshot)
     errMsg = validateRequest(query)
     if (errMsg) throw new ValidationError(errMsg)
-    alignAmountToPrecision(query)
+    alignAmountToPrecision(query, tokensWithoutMinMaxAmount)
     if (!toBN(query.amount).gt(0)) {
       throw new ValidationError(
         `order's amount ${req.amount} is below the precision of ${query.base}`
@@ -239,10 +241,6 @@ export const newOrder = async (ctx): Promise<Response> => {
     const { userAddr, protocol } = query
 
     const rateBody = await requestMarketMaker(quoter, query)
-    const config = updaterStack.markerMakerConfigUpdater.cacheResult
-    const tokenConfigs = updaterStack.tokenConfigsFromImtokenUpdater.cacheResult
-    const tokensWithoutMinMaxAmount = getSupportedTokens()
-    const tokensWithMinMaxAmount: Token[] = updaterStack.tokenListFromImtokenUpdater.cacheResult
     const { rate, minAmount, maxAmount, quoteId, salt } = rateBody
     const order = getOrderAndFeeFactor(query, rate, tokensWithoutMinMaxAmount, tokenConfigs, config)
     if (
