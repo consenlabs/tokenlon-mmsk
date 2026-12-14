@@ -156,17 +156,31 @@ describe('NewOrder amounts', function () {
     expect(quotedAmounts).deep.eq([])
   })
 
-  it('floors a BUY amount given by token address only before quoting', async () => {
-    const body = await quote('BUY', '0.0010999999', 1000, {
-      base: undefined,
-      quote: undefined,
-      baseAddress: '0x0000000000000000000000000000000000000000',
-      quoteAddress: '0xdac17f958d2ee523a2206206994597c13d831ec7',
-    })
-    expect(body.result).eq(true)
-    expect(quotedAmounts).deep.eq(['0.001'])
-    expect(body.order.makerAssetAmount).eq(utils.parseEther('0.001').toString())
-    expect(body.order.takerAssetAmount).eq(utils.parseUnits('1', 6).toString())
+  it('adjusts a BUY the same whether the base is named by symbol, by address or by both', async () => {
+    const ETH_ADDRESS = '0x0000000000000000000000000000000000000000'
+    const requests = {
+      symbol: {},
+      address: {
+        base: undefined,
+        quote: undefined,
+        baseAddress: ETH_ADDRESS,
+        quoteAddress: '0xdac17f958d2ee523a2206206994597c13d831ec7',
+      },
+      both: {
+        baseAddress: ETH_ADDRESS,
+        quoteAddress: '0xdac17f958d2ee523a2206206994597c13d831ec7',
+      },
+    }
+    for (const [name, extra] of Object.entries(requests)) {
+      quotedAmounts = []
+      const body = await quote('BUY', '0.0010999999', 1000, extra)
+      // feeFactor 30: 0.0010999999 / 0.997 = 0.00110330..., floored to 0.0011.
+      expect(body.result, name).eq(true)
+      expect(quotedAmounts, name).deep.eq(['0.0011'])
+      expect(body.order.makerAssetAmount, name).eq(utils.parseEther('0.0011').toString())
+      expect(body.order.takerAssetAmount, name).eq(utils.parseUnits('1.1', 6).toString())
+      expect(body.order.feeFactor, name).eq(30)
+    }
   })
 
   it('keeps every digit of a large BUY amount through the fee adjustment', async () => {

@@ -72,15 +72,17 @@ const getToken = memoize(_getToken)
 // 处理接口大小写情况，转换为系统设定格式，以及 side BUY 情况的数量调整
 export const preprocessQuote = (query: QueryInterface): QueryInterface => {
   const result = ensureCorrectSymbolCase(query)
-  if (typeof query.base === 'string' && query.side === 'BUY') {
+  if (typeof result.base === 'string' && query.side === 'BUY') {
     // 用户 BUY base, 手续费就是 base 的 Token，即 order的 makerToken —— 对应做市商转出的币，用户收到的币
+    // Look up the fee and precision by the base resolved above, so a request that names the base
+    // by address is adjusted the same way as one that names it by symbol.
     const tokenConfigs: TokenConfig[] = updaterStack.tokenConfigsFromImtokenUpdater.cacheResult
-    const tokenCfg = getTokenCfg(query.base.toUpperCase(), tokenConfigs)
+    const tokenCfg = getTokenCfg(result.base.toUpperCase(), tokenConfigs)
     const config = updaterStack.markerMakerConfigUpdater.cacheResult
     // 注意：query 上，后端传递的是 feefactor，而不是 feeFactor
     const feeFactor = calcFeeFactorWhenBuy(tokenCfg, query.feefactor) || config.feeFactor || 10
     const tokens = getSupportedTokens()
-    const found = getToken(query.base.toUpperCase(), tokens)
+    const found = getToken(result.base.toUpperCase(), tokens)
     if (found) {
       result.amount = applyFeeToAmount(query.amount, feeFactor, found.precision)
       console.debug(
