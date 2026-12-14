@@ -199,6 +199,20 @@ function getOrderAndFeeFactor(
   }
 }
 
+/*
+ * Floor the amount to the base token's precision before quoting, so the quoter prices the same
+ * quantity the order carries. The base token is the one resolved from baseAddress, which is also
+ * what the order is built from; for BUY, preprocessQuote has already applied the fee. The amount
+ * is passed on in plain decimal notation.
+ */
+function alignAmountToPrecision(query: QueryInterface): void {
+  const baseToken = getTokenByAddress(getSupportedTokens(), query.baseAddress)
+  if (!baseToken) {
+    throw new ValidationError(`Don't support base token ${query.baseAddress}`)
+  }
+  query.amount = toBN(toBN(query.amount).toFixed(baseToken.precision)).toFixed()
+}
+
 const _getBaseTokenByAddress = (baseTokenAddr, tokenList) => {
   return tokenList.find((token) => token.contractAddress.toLowerCase() === baseTokenAddr)
 }
@@ -213,12 +227,19 @@ export const newOrder = async (ctx): Promise<Response> => {
   }
 
   try {
+    // Check the amount as received, before preprocessQuote parses it.
+    let errMsg = validateNewOrderRequest(req.amount, req.uniqId, req.userAddr)
+    if (errMsg) throw new ValidationError(errMsg)
     const query = preprocessQuote(req)
-    let errMsg = validateRequest(query)
+    errMsg = validateRequest(query)
     if (errMsg) throw new ValidationError(errMsg)
-    const { amount, uniqId, userAddr, protocol } = query
-    errMsg = validateNewOrderRequest(amount, uniqId, userAddr)
-    if (errMsg) throw new ValidationError(errMsg)
+    alignAmountToPrecision(query)
+    if (!toBN(query.amount).gt(0)) {
+      throw new ValidationError(
+        `order's amount ${req.amount} is below the precision of ${query.base}`
+      )
+    }
+    const { userAddr, protocol } = query
 
     const rateBody = await requestMarketMaker(quoter, query)
     const config = updaterStack.markerMakerConfigUpdater.cacheResult
@@ -227,6 +248,14 @@ export const newOrder = async (ctx): Promise<Response> => {
     const tokensWithMinMaxAmount: Token[] = updaterStack.tokenListFromImtokenUpdater.cacheResult
     const { rate, minAmount, maxAmount, quoteId, salt } = rateBody
     const order = getOrderAndFeeFactor(query, rate, tokensWithoutMinMaxAmount, tokenConfigs, config)
+    if (
+      !toBN(order.makerAssetAmount.toString()).gt(0) ||
+      !toBN(order.takerAssetAmount.toString()).gt(0)
+    ) {
+      throw new ValidationError(
+        `order amounts must be greater than zero, maker=${order.makerAssetAmount} taker=${order.takerAssetAmount}`
+      )
+    }
     const resp: Response = {
       rate,
       minAmount,

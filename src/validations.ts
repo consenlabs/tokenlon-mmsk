@@ -24,20 +24,33 @@ function validateRequiredFields(values, fields): boolean {
   return fields.every((key) => values[key] && typeof values[key] === 'string')
 }
 
+// A positive amount in plain decimal notation, e.g. "0.5" or "12".
+const PLAIN_DECIMAL = /^[0-9]+(\.[0-9]+)?$/
+
+export function isPlainPositiveAmount(amount: unknown): boolean {
+  if (typeof amount === 'number') {
+    return Number.isFinite(amount) && amount > 0
+  }
+  if (typeof amount === 'string') {
+    return PLAIN_DECIMAL.test(amount) && +amount > 0
+  }
+  return false
+}
+
 /*
  ** Validate newOrder request
  * - amount and uniqId should be present
- * - amount should great than zero
+ * - amount should be a positive number in plain decimal notation
  * - user address should be validate
  */
 export function validateNewOrderRequest(
-  amount: number,
+  amount: number | string,
   uniqId: string | number,
   userAddress: string
 ): string {
   let errorMessage = null
-  if (_.isNaN(+amount) || +amount <= 0) {
-    errorMessage = `order's amount ${amount} must be a number > 0`
+  if (!isPlainPositiveAmount(amount)) {
+    errorMessage = `order's amount ${amount} must be a decimal number > 0`
   } else if (!_.isString(uniqId)) {
     errorMessage = `query.uniqId ${uniqId}  must be string type`
   } else if (!utils.isAddress(userAddress)) {

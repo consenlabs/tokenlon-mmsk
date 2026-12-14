@@ -18,7 +18,7 @@ export interface IndicativePriceApiParams {
   baseAddress: string
   quoteAddress: string
   side: SIDE
-  amount?: number
+  amount?: number | string
 }
 
 export interface IndicativePriceApiResult {
@@ -33,7 +33,7 @@ export interface IndicativePriceApiResult {
 }
 
 export interface PriceApiParams extends IndicativePriceApiParams {
-  amount: number
+  amount: number | string
 }
 
 export interface PriceApiResult extends IndicativePriceApiResult {

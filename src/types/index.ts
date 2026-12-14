@@ -93,7 +93,7 @@ export interface QueryInterface {
   baseAddress?: string
   quoteAddress?: string
   side: 'BUY' | 'SELL'
-  amount?: number
+  amount?: number | string
   feefactor?: number
   uniqId?: number | string
   userAddr?: string

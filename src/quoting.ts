@@ -3,7 +3,7 @@ import { QueryInterface, SIDE, SupportedToken, TokenConfig } from './types'
 import { IndicativePriceApiResult } from './request/marketMaker'
 import { BackendError } from './handler/errors'
 import { updaterStack } from './worker'
-import { truncateAmount, toBN, getSupportedTokens } from './utils'
+import { toBN, getSupportedTokens } from './utils'
 
 const DISPLAY_PRECEISION = 16
 
@@ -36,10 +36,15 @@ export const constructQuoteResponse = (indicativePrice: IndicativePriceApiResult
 }
 
 // Process buy amount for WYSIWY
-export function applyFeeToAmount(amount: number, feeFactor: number, precision: number): number {
-  if (isNil(amount)) return amount
+export function applyFeeToAmount(
+  amount: number | string,
+  feeFactor: number,
+  precision: number
+): string {
+  if (isNil(amount)) return amount as undefined
   const rate = toBN(1).sub(toBN(feeFactor).div(10000))
-  return truncateAmount(toBN(amount).dividedBy(rate).toString(), precision)
+  // Kept as a decimal string: a JS number keeps only about 15 significant digits.
+  return toBN(toBN(amount).dividedBy(rate).toFixed(precision)).toFixed()
 }
 
 function calcFeeFactorWhenBuy(tokenCfg: TokenConfig, factor: number | null): number {
