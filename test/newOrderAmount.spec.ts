@@ -285,4 +285,19 @@ describe('NewOrder amounts', function () {
     expect(body.order.feeFactor).eq(0)
     expect(body.order.takerAssetAmount).eq(utils.parseUnits('500', 6).toString())
   })
+
+  it('finds the same token config for the quote and the order when the symbol case differs', async () => {
+    for (const [name, form] of Object.entries({ symbol: {}, address: BY_ADDRESS })) {
+      for (const symbol of ['eth', 'Eth', 'ETH']) {
+        updaterStack.tokenConfigsFromImtokenUpdater.cacheResult = [{ symbol, feeFactor: 10 }]
+        quotedAmounts = []
+        const body = await quote('BUY', '0.5', 1000, form)
+        const label = `${name} ${symbol}`
+        expect(quotedAmounts, label).deep.eq(['0.5005'])
+        expect(body.order.feeFactor, label).eq(10)
+        expect(body.order.makerAssetAmount, label).eq(utils.parseEther('0.5005').toString())
+        expect(body.order.takerAssetAmount, label).eq(utils.parseUnits('500.5', 6).toString())
+      }
+    }
+  })
 })

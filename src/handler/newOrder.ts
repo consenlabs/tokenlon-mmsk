@@ -6,6 +6,7 @@ import { ValidationError } from './errors'
 import {
   addQuoteIdPrefix,
   constructQuoteResponse,
+  findTokenConfig,
   preprocessQuote,
   readQuoteConfig,
   resolveFeeFactor,
@@ -140,7 +141,7 @@ function getOrderAndFeeFactor(
   const quoteToken = getTokenByAddress(tokenList, query.quoteAddress)
   const makerToken = side === 'BUY' ? baseToken : quoteToken
   const takerToken = side === 'BUY' ? quoteToken : baseToken
-  const foundTokenConfig = tokenConfigs.find((t) => t.symbol === makerToken.symbol)
+  const foundTokenConfig = findTokenConfig(makerToken.symbol, tokenConfigs)
 
   const fFactor = resolveFeeFactor(feefactor, foundTokenConfig, config)
 

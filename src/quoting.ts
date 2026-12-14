@@ -70,8 +70,16 @@ export function resolveFeeFactor(
 }
 
 // Not memoized: the token configs and token list are replaced on every refresh.
-const getTokenCfg = (base, tokenConfigs) => {
-  return tokenConfigs.find((t) => t.symbol.toUpperCase() === base)
+/*
+ * The token config for a symbol, ignoring case: the token list and the token configs come from
+ * separate endpoints. Quoting and the order builder both use this, so they find the same config.
+ */
+export const findTokenConfig = (
+  symbol: string,
+  tokenConfigs: TokenConfig[]
+): TokenConfig | undefined => {
+  const wanted = symbol.toUpperCase()
+  return tokenConfigs.find((t) => t.symbol.toUpperCase() === wanted)
 }
 
 const getToken = (base, tokens) => {
@@ -107,7 +115,7 @@ export const preprocessQuote = (
     // 用户 BUY base, 手续费就是 base 的 Token，即 order的 makerToken —— 对应做市商转出的币，用户收到的币
     // Look up the fee and precision by the base resolved above, so a request that names the base
     // by address is adjusted the same way as one that names it by symbol.
-    const tokenCfg = getTokenCfg(result.base.toUpperCase(), tokenConfigs)
+    const tokenCfg = findTokenConfig(result.base, tokenConfigs)
     // 注意：query 上，后端传递的是 feefactor，而不是 feeFactor
     const feeFactor = resolveFeeFactor(query.feefactor, tokenCfg, config)
     const found = getToken(result.base.toUpperCase(), tokens)
