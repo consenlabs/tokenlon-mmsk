@@ -10,10 +10,12 @@ describe('NewOrder amounts', function () {
   const chainId = 1
   const signer = Wallet.createRandom()
   let quotedAmounts: string[]
+  let quotedTypes: string[]
 
   beforeEach(() => {
     init(chainId, signer)
     quotedAmounts = []
+    quotedTypes = []
   })
 
   const quote = async (
@@ -29,6 +31,7 @@ describe('NewOrder amounts', function () {
       quoter: {
         getPrice: (query) => {
           quotedAmounts.push(String(query.amount))
+          quotedTypes.push(typeof query.amount)
           return Promise.resolve({
             result: true,
             exchangeable: true,
@@ -189,5 +192,49 @@ describe('NewOrder amounts', function () {
     expect(quotedAmounts).deep.eq(['123828273833846.6633'])
     expect(body.order.makerAssetAmount).eq(utils.parseEther('123828273833846.6633').toString())
     expect(body.order.takerAssetAmount).eq(utils.parseUnits('123828273833846663.3', 6).toString())
+  })
+
+  it('quotes a BUY with the same fee factor the order is signed with', async () => {
+    const ETH_ADDRESS = '0x0000000000000000000000000000000000000000'
+    const forms = {
+      symbol: {},
+      address: {
+        base: undefined,
+        quote: undefined,
+        baseAddress: ETH_ADDRESS,
+        quoteAddress: '0xdac17f958d2ee523a2206206994597c13d831ec7',
+      },
+      both: {
+        baseAddress: ETH_ADDRESS,
+        quoteAddress: '0xdac17f958d2ee523a2206206994597c13d831ec7',
+      },
+    }
+    // [feefactor sent, fee factor on the order, amount the quoter prices, taker leg in USDT]
+    const cases: [string | undefined, number, string, string][] = [
+      ['0', 0, '0.5', '500'],
+      ['20', 20, '0.501', '501'],
+      ['', 30, '0.5015', '501.5'],
+      [undefined, 30, '0.5015', '501.5'],
+    ]
+    for (const [name, form] of Object.entries(forms)) {
+      for (const [feefactor, expectedFee, expectedAmount, expectedTaker] of cases) {
+        const label = `${name} feefactor=${JSON.stringify(feefactor)}`
+        quotedAmounts = []
+        const body = await quote('BUY', '0.5', 1000, { ...form, feefactor })
+        expect(body.result, label).eq(true)
+        expect(quotedAmounts, label).deep.eq([expectedAmount])
+        expect(body.order.feeFactor, label).eq(expectedFee)
+        expect(body.order.makerAssetAmount, label).eq(utils.parseEther(expectedAmount).toString())
+        expect(body.order.takerAssetAmount, label).eq(utils.parseUnits(expectedTaker, 6).toString())
+      }
+    }
+  })
+
+  it('passes the amount to the quoter as a string on both sides, as the GET query delivers it', async () => {
+    await quote('SELL', '0.5')
+    await quote('BUY', '0.5')
+    await quote('SELL', 0.1)
+    expect(quotedAmounts).deep.eq(['0.5', '0.5015', '0.1'])
+    expect(quotedTypes).deep.eq(['string', 'string', 'string'])
   })
 })

@@ -4,7 +4,12 @@ import { updaterStack } from '../worker'
 import { Protocol, QueryInterface, Token } from '../types'
 import { validateNewOrderRequest, validateRequest } from '../validations'
 import { ValidationError } from './errors'
-import { addQuoteIdPrefix, constructQuoteResponse, preprocessQuote } from '../quoting'
+import {
+  addQuoteIdPrefix,
+  constructQuoteResponse,
+  preprocessQuote,
+  resolveFeeFactor,
+} from '../quoting'
 import { assetDataUtils } from '0x-v2-order-utils'
 import { buildSignedOrder as buildRFQV1SignedOrder } from '../signer/rfqv1'
 import { buildSignedOrder as buildRFQV2SignedOrder } from '../signer/rfqv2'
@@ -138,15 +143,7 @@ function getOrderAndFeeFactor(
   const takerToken = side === 'BUY' ? quoteToken : baseToken
   const foundTokenConfig = tokenConfigs.find((t) => t.symbol === makerToken.symbol)
 
-  let fFactor: number = Number(config.feeFactor) || 10
-  if (foundTokenConfig?.feeFactor) {
-    // console.log('set fee factor from token config', { factor: foundTokenConfig.feeFactor })
-    fFactor = foundTokenConfig.feeFactor
-  }
-  if (feefactor && !Number.isNaN(+feefactor) && +feefactor >= 0) {
-    // console.log('set fee factor from query string', { queryFeeFactor })
-    fFactor = +feefactor
-  }
+  const fFactor = resolveFeeFactor(feefactor, foundTokenConfig, config)
 
   // 针对用户买，对于做市商是提供卖单
   // 用户用quote 买base，做市商要构建卖base 换quote的order

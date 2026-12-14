@@ -47,14 +47,25 @@ export function applyFeeToAmount(
   return toBN(toBN(amount).dividedBy(rate).toFixed(precision)).toFixed()
 }
 
-function calcFeeFactorWhenBuy(tokenCfg: TokenConfig, factor: number | null): number {
-  const queryFeeFactor = Number(factor)
-  if (!isNaN(queryFeeFactor) && queryFeeFactor >= 0) {
-    return queryFeeFactor
-  } else if (tokenCfg && tokenCfg.feeFactor) {
-    return tokenCfg.feeFactor
+/*
+ * The fee factor an order is signed with: the request's feefactor when given as a number >= 0
+ * (an explicit "0" included), else the token's configured fee factor, else the maker's, else 10.
+ * preprocessQuote applies the BUY fee with it and the order is built with it, so the quoted
+ * amount and the order carry the same fee.
+ */
+export function resolveFeeFactor(
+  queryFeeFactor: number | string | undefined,
+  tokenConfig: TokenConfig | undefined,
+  config: { feeFactor?: number | string }
+): number {
+  let feeFactor = Number(config.feeFactor) || 10
+  if (tokenConfig?.feeFactor) {
+    feeFactor = tokenConfig.feeFactor
   }
-  return null
+  if (queryFeeFactor && !Number.isNaN(+queryFeeFactor) && +queryFeeFactor >= 0) {
+    feeFactor = +queryFeeFactor
+  }
+  return feeFactor
 }
 
 const _getTokenCfg = (base, tokenConfigs) => {
@@ -80,7 +91,7 @@ export const preprocessQuote = (query: QueryInterface): QueryInterface => {
     const tokenCfg = getTokenCfg(result.base.toUpperCase(), tokenConfigs)
     const config = updaterStack.markerMakerConfigUpdater.cacheResult
     // 注意：query 上，后端传递的是 feefactor，而不是 feeFactor
-    const feeFactor = calcFeeFactorWhenBuy(tokenCfg, query.feefactor) || config.feeFactor || 10
+    const feeFactor = resolveFeeFactor(query.feefactor, tokenCfg, config)
     const tokens = getSupportedTokens()
     const found = getToken(result.base.toUpperCase(), tokens)
     if (found) {
