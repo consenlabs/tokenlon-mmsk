@@ -1,9 +1,9 @@
-import { isNil, memoize } from 'lodash'
+import { isNil } from 'lodash'
 import { QueryInterface, SIDE, SupportedToken, TokenConfig } from './types'
 import { IndicativePriceApiResult } from './request/marketMaker'
 import { BackendError } from './handler/errors'
 import { updaterStack } from './worker'
-import { truncateAmount, toBN, getSupportedTokens } from './utils'
+import { toBN, getSupportedTokens } from './utils'
 
 const DISPLAY_PRECEISION = 16
 
@@ -36,46 +36,89 @@ export const constructQuoteResponse = (indicativePrice: IndicativePriceApiResult
 }
 
 // Process buy amount for WYSIWY
-export function applyFeeToAmount(amount: number, feeFactor: number, precision: number): number {
-  if (isNil(amount)) return amount
+export function applyFeeToAmount(
+  amount: number | string,
+  feeFactor: number,
+  precision: number
+): string {
+  if (isNil(amount)) return amount as undefined
   const rate = toBN(1).sub(toBN(feeFactor).div(10000))
-  return truncateAmount(toBN(amount).dividedBy(rate).toString(), precision)
+  // Kept as a decimal string: a JS number keeps only about 15 significant digits.
+  return toBN(toBN(amount).dividedBy(rate).toFixed(precision)).toFixed()
 }
 
-function calcFeeFactorWhenBuy(tokenCfg: TokenConfig, factor: number | null): number {
-  const queryFeeFactor = Number(factor)
-  if (!isNaN(queryFeeFactor) && queryFeeFactor >= 0) {
-    return queryFeeFactor
-  } else if (tokenCfg && tokenCfg.feeFactor) {
-    return tokenCfg.feeFactor
+/*
+ * The fee factor an order is signed with: the request's feefactor when given as a number >= 0
+ * (an explicit 0 or "0" included), else the token's configured fee factor, else the maker's, else 10.
+ * preprocessQuote applies the BUY fee with it and the order is built with it, so the quoted
+ * amount and the order carry the same fee.
+ */
+export function resolveFeeFactor(
+  queryFeeFactor: number | string | undefined,
+  tokenConfig: TokenConfig | undefined,
+  config: { feeFactor?: number | string }
+): number {
+  let feeFactor = Number(config.feeFactor) || 10
+  if (tokenConfig?.feeFactor) {
+    feeFactor = tokenConfig.feeFactor
   }
-  return null
+  const given = !isNil(queryFeeFactor) && queryFeeFactor !== ''
+  if (given && !Number.isNaN(+queryFeeFactor) && +queryFeeFactor >= 0) {
+    feeFactor = +queryFeeFactor
+  }
+  return feeFactor
 }
 
-const _getTokenCfg = (base, tokenConfigs) => {
-  return tokenConfigs.find((t) => t.symbol.toUpperCase() === base)
+// Not memoized: the token configs and token list are replaced on every refresh.
+/*
+ * The token config for a symbol, ignoring case: the token list and the token configs come from
+ * separate endpoints. Quoting and the order builder both use this, so they find the same config.
+ */
+export const findTokenConfig = (
+  symbol: string,
+  tokenConfigs: TokenConfig[]
+): TokenConfig | undefined => {
+  const wanted = symbol.toUpperCase()
+  return tokenConfigs.find((t) => t.symbol.toUpperCase() === wanted)
 }
 
-const getTokenCfg = memoize(_getTokenCfg)
-
-const _getToken = (base, tokens) => {
+const getToken = (base, tokens) => {
   return tokens.find((t) => t.symbol.toUpperCase() === base)
 }
 
-const getToken = memoize(_getToken)
+/*
+ * The configuration one request reads. /newOrder takes it once, before quoting, and passes it to
+ * preprocessQuote and to the order builder, so a refresh while the quoter is called cannot give
+ * the quote and the order different fee factors.
+ */
+export interface QuoteConfigSnapshot {
+  tokenConfigs: TokenConfig[]
+  // The updater's cacheResult, untyped like everywhere else it is read.
+  config: any // eslint-disable-line @typescript-eslint/no-explicit-any
+  tokens: SupportedToken[]
+}
+
+export const readQuoteConfig = (): QuoteConfigSnapshot => ({
+  tokenConfigs: updaterStack.tokenConfigsFromImtokenUpdater.cacheResult,
+  config: updaterStack.markerMakerConfigUpdater.cacheResult,
+  tokens: getSupportedTokens(),
+})
 
 // 处理接口大小写情况，转换为系统设定格式，以及 side BUY 情况的数量调整
-export const preprocessQuote = (query: QueryInterface): QueryInterface => {
-  const result = ensureCorrectSymbolCase(query)
-  if (typeof query.base === 'string' && query.side === 'BUY') {
+export const preprocessQuote = (
+  query: QueryInterface,
+  snapshot: QuoteConfigSnapshot = readQuoteConfig()
+): QueryInterface => {
+  const { tokenConfigs, config, tokens } = snapshot
+  const result = ensureCorrectSymbolCase(query, tokens)
+  if (typeof result.base === 'string' && query.side === 'BUY') {
     // 用户 BUY base, 手续费就是 base 的 Token，即 order的 makerToken —— 对应做市商转出的币，用户收到的币
-    const tokenConfigs: TokenConfig[] = updaterStack.tokenConfigsFromImtokenUpdater.cacheResult
-    const tokenCfg = getTokenCfg(query.base.toUpperCase(), tokenConfigs)
-    const config = updaterStack.markerMakerConfigUpdater.cacheResult
+    // Look up the fee and precision by the base resolved above, so a request that names the base
+    // by address is adjusted the same way as one that names it by symbol.
+    const tokenCfg = findTokenConfig(result.base, tokenConfigs)
     // 注意：query 上，后端传递的是 feefactor，而不是 feeFactor
-    const feeFactor = calcFeeFactorWhenBuy(tokenCfg, query.feefactor) || config.feeFactor || 10
-    const tokens = getSupportedTokens()
-    const found = getToken(query.base.toUpperCase(), tokens)
+    const feeFactor = resolveFeeFactor(query.feefactor, tokenCfg, config)
+    const found = getToken(result.base.toUpperCase(), tokens)
     if (found) {
       result.amount = applyFeeToAmount(query.amount, feeFactor, found.precision)
       console.debug(
